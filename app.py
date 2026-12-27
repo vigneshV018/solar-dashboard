@@ -928,6 +928,12 @@ def render_overview(result: PipelineResult) -> None:
     fig.update_layout(**layout)
 
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.markdown(
+        '<p class="meta-line muted" style="font-size:0.86rem; margin:-0.45rem 0 1rem 0.25rem;">'
+        'Each bar counts how many times an inverter produced unusually less power than the others, '
+        'and the top two bars highlighted in dark red are the first ones to check.</p>',
+        unsafe_allow_html=True,
+    )
 
     top2_rows = per_inv.head(2)
     if not top2_rows.empty:
@@ -951,6 +957,35 @@ def render_overview(result: PipelineResult) -> None:
             """,
             unsafe_allow_html=True,
         )
+
+
+    st.markdown(
+        """
+        <div class="section-card delay-4" style="padding: 1rem 1.3rem;">
+            <div class="section-title" style="margin-bottom:0.45rem;">How to use</div>
+            <div class="flow-wrap" style="margin:0.25rem 0 0 0;">
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 1</div>
+                    <div class="flow-step-title">Spot Top Inverters</div>
+                    <div class="flow-step-sub">Check the totals above and note the top two dark red bars with the most suspected low-output readings.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 2</div>
+                    <div class="flow-step-title">Inspect a Day</div>
+                    <div class="flow-step-sub">Open Inverter Explorer, pick an inverter and date to view suspected drops, and download the CSV table.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 3</div>
+                    <div class="flow-step-title">Compare or Upload</div>
+                    <div class="flow-step-sub">Check Method Comparison for simulated drop results, or upload your own CSV files in the sidebar.</div>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_inverter_explorer(result: PipelineResult) -> None:
@@ -1114,6 +1149,12 @@ def render_inverter_explorer(result: PipelineResult) -> None:
 
     st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.markdown(
+        '<p class="meta-line muted" style="font-size:0.86rem; margin:-0.45rem 0 1rem 0.25rem;">'
+        'The solid line shows your chosen inverter compared to the dashed middle line of all other '
+        'inverters, while the dark red dots mark moments when its output dropped unusually low.</p>',
+        unsafe_allow_html=True,
+    )
 
     st.markdown(
         f"""
@@ -1287,6 +1328,12 @@ def render_method_comparison(result: PipelineResult) -> None:
     fig.update_layout(**layout)
 
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.markdown(
+        '<p class="meta-line muted" style="font-size:0.86rem; margin:-0.45rem 0 1rem 0.25rem;">'
+        'Taller bars mean better detection of the simulated power drops, showing that the Proposed '
+        'method catches far more drops than the Basic method.</p>',
+        unsafe_allow_html=True,
+    )
 
     display_df = mdf.copy()
     for col in ("Precision", "Recall", "F1 Score"):
