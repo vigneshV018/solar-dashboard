@@ -1,0 +1,1512 @@
+"""Streamlit dashboard for Solar PV Anomaly Detection and Fault Localization."""
+
+from __future__ import annotations
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from pipeline import (
+    DEFAULT_GENERATION_PATH,
+    DEFAULT_WEATHER_PATH,
+    PipelineResult,
+    run_method_comparison,
+    run_pipeline,
+)
+
+# Design palette — strictly Vanilla Custard, Misty Sage, Bloodstone, white, near-black & tints
+VANILLA = "#FFF9EB"
+CARD_BG = "#FFFDF7"
+WHITE = "#FFFFFF"
+SAGE = "#9FB2AC"
+SAGE_DEEP = "#5E736D"
+SAGE_PALE = "#E7EDE9"
+SAGE_PALE_ALT = "#EEF2F0"
+SAGE_BORDER = "rgba(159, 178, 172, 0.55)"
+SAGE_GRID = "rgba(159, 178, 172, 0.35)"
+BLOODSTONE = "#5D0D18"
+BLOODSTONE_DARK = "#460912"
+BLOODSTONE_TINT = "#F5ECEE"
+BLOODSTONE_BORDER = "rgba(93, 13, 24, 0.25)"
+TEXT_DARK = "#2B1A1C"
+TEXT_MUTED = "#4E3538"
+TEXT_ON_BLOODSTONE_SUB = "#F2E6D5"
+
+PROJECT_TITLE = (
+    "Isolation Forest Based Anomaly Detection and Fault Localization for Solar PV System"
+)
+
+st.set_page_config(
+    page_title="Solar PV Anomaly Detection",
+    page_icon="☀️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def inject_styles() -> None:
+    st.markdown(
+        f"""
+        <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,500&display=swap');
+
+        :root {{
+            --vanilla: {VANILLA};
+            --card-bg: {CARD_BG};
+            --white: {WHITE};
+            --sage: {SAGE};
+            --sage-deep: {SAGE_DEEP};
+            --sage-pale: {SAGE_PALE};
+            --sage-border: {SAGE_BORDER};
+            --bloodstone: {BLOODSTONE};
+            --bloodstone-dark: {BLOODSTONE_DARK};
+            --bloodstone-tint: {BLOODSTONE_TINT};
+            --bloodstone-border: {BLOODSTONE_BORDER};
+            --text-dark: {TEXT_DARK};
+            --text-muted: {TEXT_MUTED};
+            --shadow-soft: 0 6px 24px rgba(43, 26, 28, 0.06);
+            --shadow-hover: 0 12px 30px rgba(93, 13, 24, 0.11);
+        }}
+
+        /* Subtle motion keyframes */
+        @keyframes fadeSlideUp {{
+            from {{
+                opacity: 0;
+                transform: translateY(14px);
+            }}
+            to {{
+                opacity: 1;
+                transform: translateY(0);
+            }}
+        }}
+
+        @keyframes waveDrift {{
+            0% {{
+                transform: translateX(0);
+            }}
+            100% {{
+                transform: translateX(-50%);
+            }}
+        }}
+
+        @keyframes waveDriftSlow {{
+            0% {{
+                transform: translateX(-50%);
+            }}
+            100% {{
+                transform: translateX(0);
+            }}
+        }}
+
+        html, body, [class*="css"], .stApp {{
+            font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+            color: {TEXT_DARK};
+        }}
+
+        .stApp {{
+            background-color: {VANILLA};
+        }}
+
+        /* Light top chrome */
+        header[data-testid="stHeader"] {{
+            background-color: rgba(255, 249, 235, 0.88);
+            backdrop-filter: blur(6px);
+        }}
+
+        /* Sidebar: pale sage */
+        section[data-testid="stSidebar"] {{
+            background-color: {SAGE_PALE};
+            border-right: 1px solid rgba(159, 178, 172, 0.65);
+        }}
+        section[data-testid="stSidebar"] > div {{
+            background-color: {SAGE_PALE};
+        }}
+        section[data-testid="stSidebar"] p,
+        section[data-testid="stSidebar"] span,
+        section[data-testid="stSidebar"] label,
+        section[data-testid="stSidebar"] div {{
+            color: {TEXT_DARK};
+        }}
+        section[data-testid="stSidebar"] hr {{
+            border-color: rgba(159, 178, 172, 0.7);
+            margin: 1rem 0;
+        }}
+
+        .sidebar-brand {{
+            padding: 0.25rem 0 0.85rem 0;
+            border-bottom: 1px solid rgba(159, 178, 172, 0.7);
+            margin-bottom: 1rem;
+        }}
+        .sidebar-brand-title {{
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: {BLOODSTONE};
+            letter-spacing: -0.01em;
+            line-height: 1.25;
+        }}
+        .sidebar-brand-sub {{
+            font-size: 0.78rem;
+            color: {TEXT_MUTED};
+            margin-top: 0.2rem;
+            font-weight: 500;
+        }}
+        .sidebar-section-label {{
+            font-size: 0.76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: {BLOODSTONE};
+            margin: 0.25rem 0 0.45rem 0;
+        }}
+        .sidebar-settings-card {{
+            margin-top: 0.85rem;
+            padding: 0.85rem 0.95rem;
+            background: {CARD_BG};
+            border: 1px solid {SAGE_BORDER};
+            border-radius: 14px;
+            box-shadow: 0 3px 12px rgba(43, 26, 28, 0.04);
+            font-size: 0.78rem;
+            color: {TEXT_MUTED};
+            line-height: 1.65;
+        }}
+        .sidebar-settings-card b {{
+            color: {BLOODSTONE};
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: 0.88rem;
+        }}
+
+        /* Rounded pill navigation buttons */
+        section[data-testid="stSidebar"] div[data-testid="stRadio"] > label {{
+            font-size: 0.76rem !important;
+            font-weight: 700 !important;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: {BLOODSTONE} !important;
+            margin-bottom: 0.5rem;
+        }}
+        section[data-testid="stSidebar"] div[role="radiogroup"] {{
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }}
+        section[data-testid="stSidebar"] div[role="radiogroup"] label {{
+            display: flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            background-color: {CARD_BG};
+            border: 1px solid rgba(159, 178, 172, 0.85);
+            border-radius: 999px;
+            padding: 0.58rem 1.1rem;
+            margin: 0 !important;
+            width: 100%;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(43, 26, 28, 0.04);
+            transition: background-color 0.22s ease, border-color 0.22s ease,
+                        transform 0.22s ease, box-shadow 0.22s ease, color 0.22s ease;
+        }}
+        /* Hide default radio circle cleanly */
+        section[data-testid="stSidebar"] div[role="radiogroup"] label > div:first-child,
+        section[data-testid="stSidebar"] div[role="radiogroup"] label input[type="radio"] {{
+            display: none !important;
+        }}
+        section[data-testid="stSidebar"] div[role="radiogroup"] label p {{
+            font-size: 0.9rem !important;
+            font-weight: 500 !important;
+            color: {TEXT_DARK} !important;
+            margin: 0 !important;
+            line-height: 1.25 !important;
+            transition: color 0.22s ease;
+        }}
+        section[data-testid="stSidebar"] div[role="radiogroup"] label:hover {{
+            background-color: {BLOODSTONE_TINT};
+            border-color: {BLOODSTONE};
+            transform: translateX(2px);
+            box-shadow: 0 4px 12px rgba(93, 13, 24, 0.09);
+        }}
+        section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked),
+        section[data-testid="stSidebar"] div[role="radiogroup"] label[aria-checked="true"] {{
+            background-color: {BLOODSTONE} !important;
+            border-color: {BLOODSTONE} !important;
+            box-shadow: 0 6px 16px rgba(93, 13, 24, 0.22);
+        }}
+        section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) p,
+        section[data-testid="stSidebar"] div[role="radiogroup"] label[aria-checked="true"] p {{
+            color: {VANILLA} !important;
+            font-weight: 600 !important;
+        }}
+
+        /* Main container spacing */
+        .block-container {{
+            padding-top: 1.5rem;
+            padding-bottom: 2.25rem;
+            padding-left: 2.2rem;
+            padding-right: 2.2rem;
+            max-width: 1380px;
+        }}
+
+        /* Typography helpers */
+        h1, h2, h3, .section-title, .hero-title {{
+            font-family: "Playfair Display", Georgia, serif;
+        }}
+
+        /* Bloodstone Hero Banner with drifting sage wave */
+        .app-header {{
+            position: relative;
+            overflow: hidden;
+            background-color: {BLOODSTONE};
+            border-radius: 18px;
+            padding: 1.85rem 2.2rem 3.25rem 2.2rem;
+            margin-bottom: 1.5rem;
+            box-shadow: 0 10px 30px rgba(93, 13, 24, 0.18);
+            animation: fadeSlideUp 0.5s ease both;
+        }}
+        .app-header-inner {{
+            position: relative;
+            z-index: 2;
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 1.25rem;
+            flex-wrap: wrap;
+        }}
+        .app-header-kicker {{
+            font-family: "Inter", system-ui, sans-serif;
+            font-size: 0.74rem;
+            font-weight: 600;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: {TEXT_ON_BLOODSTONE_SUB};
+            margin-bottom: 0.45rem;
+            opacity: 0.9;
+        }}
+        .app-header h1 {{
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: 1.65rem;
+            font-weight: 700;
+            margin: 0;
+            color: {VANILLA};
+            line-height: 1.28;
+            max-width: 820px;
+            letter-spacing: -0.01em;
+        }}
+        .app-header-sub {{
+            font-family: "Inter", system-ui, sans-serif;
+            font-size: 0.88rem;
+            color: {TEXT_ON_BLOODSTONE_SUB};
+            margin-top: 0.5rem;
+            line-height: 1.45;
+        }}
+        .source-pill {{
+            background-color: {VANILLA};
+            color: {BLOODSTONE};
+            border: 1px solid rgba(255, 249, 235, 0.65);
+            border-radius: 999px;
+            padding: 0.36rem 0.95rem;
+            font-size: 0.78rem;
+            font-weight: 600;
+            white-space: nowrap;
+            box-shadow: 0 3px 10px rgba(43, 26, 28, 0.14);
+        }}
+        .header-wave-wrap {{
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -1px;
+            height: 46px;
+            overflow: hidden;
+            z-index: 1;
+            pointer-events: none;
+        }}
+        .header-wave-track {{
+            display: flex;
+            width: 200%;
+            height: 100%;
+            position: absolute;
+            bottom: 0;
+            left: 0;
+        }}
+        .header-wave-track.front {{
+            animation: waveDrift 18s linear infinite;
+            opacity: 0.30;
+        }}
+        .header-wave-track.back {{
+            animation: waveDriftSlow 26s linear infinite;
+            opacity: 0.18;
+        }}
+        .header-wave-track svg {{
+            width: 50%;
+            height: 100%;
+            flex-shrink: 0;
+            display: block;
+        }}
+
+        /* KPI grid & staggered cards */
+        .kpi-grid {{
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 1.15rem;
+            margin-bottom: 1.35rem;
+        }}
+        @media (max-width: 980px) {{
+            .kpi-grid {{
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }}
+        }}
+        .kpi-card {{
+            background-color: {CARD_BG};
+            border: 1px solid {SAGE_BORDER};
+            border-top: 3px solid {SAGE};
+            border-radius: 18px;
+            padding: 1.2rem 1.35rem;
+            box-shadow: var(--shadow-soft);
+            transition: transform 0.24s ease, box-shadow 0.24s ease, border-color 0.24s ease;
+            animation: fadeSlideUp 0.55s ease both;
+        }}
+        .kpi-card.accent-bloodstone {{
+            border-top-color: {BLOODSTONE};
+        }}
+        .kpi-card:nth-child(1) {{ animation-delay: 0.05s; }}
+        .kpi-card:nth-child(2) {{ animation-delay: 0.11s; }}
+        .kpi-card:nth-child(3) {{ animation-delay: 0.17s; }}
+        .kpi-card:nth-child(4) {{ animation-delay: 0.23s; }}
+        .kpi-card:hover {{
+            transform: translateY(-3px);
+            box-shadow: var(--shadow-hover);
+            border-color: rgba(93, 13, 24, 0.35);
+        }}
+        .kpi-label {{
+            font-family: "Inter", system-ui, sans-serif;
+            font-size: 0.76rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: {TEXT_MUTED};
+            margin-bottom: 0.45rem;
+        }}
+        .kpi-value {{
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: clamp(1.65rem, 2.05vw, 2.15rem);
+            font-weight: 700;
+            color: {TEXT_DARK};
+            line-height: 1.1;
+            white-space: nowrap;
+        }}
+        .kpi-value.bloodstone {{
+            color: {BLOODSTONE};
+        }}
+        .kpi-sub {{
+            font-size: 0.81rem;
+            color: {TEXT_MUTED};
+            margin-top: 0.45rem;
+            line-height: 1.4;
+        }}
+        .kpi-sub b {{
+            color: {BLOODSTONE};
+            font-weight: 600;
+        }}
+
+        /* Section cards */
+        .section-card {{
+            background-color: {CARD_BG};
+            border: 1px solid {SAGE_BORDER};
+            border-radius: 18px;
+            padding: 1.35rem 1.5rem;
+            margin-bottom: 1.15rem;
+            box-shadow: var(--shadow-soft);
+            transition: transform 0.24s ease, box-shadow 0.24s ease, border-color 0.24s ease;
+            animation: fadeSlideUp 0.55s ease 0.18s both;
+        }}
+        .section-card:hover {{
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-hover);
+            border-color: rgba(93, 13, 24, 0.28);
+        }}
+        .section-card.delay-1 {{ animation-delay: 0.06s; }}
+        .section-card.delay-2 {{ animation-delay: 0.14s; }}
+        .section-card.delay-3 {{ animation-delay: 0.22s; }}
+        .section-card.delay-4 {{ animation-delay: 0.28s; }}
+
+        .section-title {{
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: 1.2rem;
+            font-weight: 700;
+            color: {BLOODSTONE};
+            margin: 0 0 0.4rem 0;
+            line-height: 1.3;
+        }}
+        .section-desc {{
+            font-size: 0.88rem;
+            color: {TEXT_MUTED};
+            margin: 0 0 0.9rem 0;
+            line-height: 1.55;
+        }}
+
+        /* Banners */
+        .note-banner {{
+            background-color: {BLOODSTONE_TINT};
+            border: 1px solid {BLOODSTONE_BORDER};
+            border-left: 4px solid {BLOODSTONE};
+            border-radius: 18px;
+            padding: 0.95rem 1.25rem;
+            font-size: 0.89rem;
+            color: {TEXT_DARK};
+            line-height: 1.5;
+            margin-bottom: 1.25rem;
+            box-shadow: 0 3px 12px rgba(93, 13, 24, 0.05);
+            animation: fadeSlideUp 0.5s ease 0.05s both;
+        }}
+        .note-banner b {{
+            color: {BLOODSTONE};
+        }}
+        .ok-banner {{
+            background-color: {SAGE_PALE};
+            border: 1px solid rgba(159, 178, 172, 0.85);
+            border-left: 4px solid {SAGE_DEEP};
+            border-radius: 18px;
+            padding: 0.95rem 1.25rem;
+            font-size: 0.9rem;
+            color: {TEXT_DARK};
+            box-shadow: 0 3px 12px rgba(43, 26, 28, 0.05);
+            animation: fadeSlideUp 0.5s ease both;
+        }}
+
+        /* Mini stat cards on Inverter Explorer */
+        .mini-stat {{
+            background-color: {CARD_BG};
+            border: 1px solid {SAGE_BORDER};
+            border-top: 3px solid {SAGE};
+            border-radius: 18px;
+            padding: 0.95rem 1.05rem;
+            text-align: center;
+            box-shadow: var(--shadow-soft);
+            transition: transform 0.24s ease, box-shadow 0.24s ease;
+            animation: fadeSlideUp 0.5s ease 0.08s both;
+            margin-bottom: 0.35rem;
+        }}
+        .mini-stat.accent-bloodstone {{
+            border-top-color: {BLOODSTONE};
+        }}
+        .mini-stat:hover {{
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-hover);
+        }}
+        .mini-stat-label {{
+            font-size: 0.72rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: {TEXT_MUTED};
+        }}
+        .mini-stat-value {{
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: 1.65rem;
+            font-weight: 700;
+            color: {TEXT_DARK};
+            margin-top: 0.2rem;
+            line-height: 1.15;
+        }}
+        .mini-stat-value.bloodstone {{
+            color: {BLOODSTONE};
+        }}
+
+        /* Wrap Plotly charts as soft white-cream rounded cards */
+        div[data-testid="stPlotlyChart"] {{
+            background-color: {CARD_BG};
+            border: 1px solid {SAGE_BORDER};
+            border-radius: 18px;
+            padding: 0.65rem 0.75rem 0.35rem 0.75rem;
+            box-shadow: var(--shadow-soft);
+            margin-bottom: 1.15rem;
+            transition: transform 0.24s ease, box-shadow 0.24s ease, border-color 0.24s ease;
+            animation: fadeSlideUp 0.55s ease 0.16s both;
+        }}
+        div[data-testid="stPlotlyChart"]:hover {{
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-hover);
+            border-color: rgba(93, 13, 24, 0.28);
+        }}
+
+        /* Dataframe card styling */
+        div[data-testid="stDataFrame"] {{
+            background-color: {CARD_BG};
+            border: 1px solid {SAGE_BORDER};
+            border-radius: 18px;
+            padding: 0.5rem;
+            box-shadow: var(--shadow-soft);
+            overflow: hidden;
+            animation: fadeSlideUp 0.55s ease 0.2s both;
+        }}
+
+        /* Flow diagram on About page */
+        .flow-wrap {{
+            display: flex;
+            align-items: stretch;
+            justify-content: space-between;
+            gap: 0.5rem;
+            flex-wrap: nowrap;
+            margin: 0.75rem 0 0.25rem 0;
+        }}
+        @media (max-width: 1080px) {{
+            .flow-wrap {{
+                flex-wrap: wrap;
+            }}
+        }}
+        .flow-step {{
+            flex: 1 1 0;
+            min-width: 118px;
+            background-color: {VANILLA};
+            border: 1px solid rgba(159, 178, 172, 0.8);
+            border-top: 3px solid {BLOODSTONE};
+            border-radius: 16px;
+            padding: 0.9rem 0.65rem;
+            text-align: center;
+            transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+        }}
+        .flow-step:hover {{
+            transform: translateY(-3px);
+            box-shadow: var(--shadow-hover);
+            border-color: {BLOODSTONE};
+        }}
+        .flow-step-num {{
+            font-size: 0.68rem;
+            font-weight: 700;
+            color: {BLOODSTONE};
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            margin-bottom: 0.3rem;
+        }}
+        .flow-step-title {{
+            font-family: "Playfair Display", Georgia, serif;
+            font-size: 0.98rem;
+            font-weight: 700;
+            color: {TEXT_DARK};
+            margin-bottom: 0.35rem;
+            line-height: 1.25;
+        }}
+        .flow-step-sub {{
+            font-size: 0.78rem;
+            color: {TEXT_MUTED};
+            line-height: 1.4;
+        }}
+        .flow-arrow {{
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: {BLOODSTONE};
+            font-size: 1.2rem;
+            font-weight: 700;
+            padding: 0 0.05rem;
+            flex-shrink: 0;
+        }}
+
+        /* Selectboxes & inputs */
+        div[data-baseweb="select"] > div {{
+            background-color: {CARD_BG} !important;
+            border-color: rgba(159, 178, 172, 0.9) !important;
+            border-radius: 12px !important;
+            color: {TEXT_DARK} !important;
+            box-shadow: 0 2px 8px rgba(43, 26, 28, 0.04);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }}
+        div[data-baseweb="select"] > div:hover {{
+            border-color: {BLOODSTONE} !important;
+        }}
+        div[data-testid="stSelectbox"] label {{
+            font-size: 0.8rem !important;
+            font-weight: 600 !important;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: {BLOODSTONE} !important;
+        }}
+
+        /* File uploader */
+        div[data-testid="stFileUploader"] section {{
+            background-color: {CARD_BG};
+            border: 1.5px dashed rgba(93, 13, 24, 0.32);
+            border-radius: 14px;
+            transition: border-color 0.2s ease, background-color 0.2s ease;
+        }}
+        div[data-testid="stFileUploader"] section:hover {{
+            border-color: {BLOODSTONE};
+            background-color: {BLOODSTONE_TINT};
+        }}
+        div[data-testid="stFileUploader"] label {{
+            font-size: 0.84rem !important;
+            font-weight: 600 !important;
+            color: {TEXT_DARK} !important;
+        }}
+        div[data-testid="stFileUploader"] small {{
+            color: {TEXT_MUTED} !important;
+        }}
+        /* Keep Streamlit alerts (info/error) strictly inside the theme palette */
+        div[data-testid="stAlert"] {{
+            border-radius: 14px !important;
+            background-color: {BLOODSTONE_TINT} !important;
+            border: 1px solid {BLOODSTONE_BORDER} !important;
+            border-left: 4px solid {BLOODSTONE} !important;
+            color: {TEXT_DARK} !important;
+        }}
+        div[data-testid="stAlert"] * {{
+            color: {TEXT_DARK} !important;
+        }}
+        div[data-testid="stFileUploader"] button {{
+            background-color: {SAGE_PALE} !important;
+            color: {BLOODSTONE} !important;
+            border: 1px solid {SAGE_BORDER} !important;
+            border-radius: 999px !important;
+            font-weight: 600 !important;
+            transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease !important;
+        }}
+        div[data-testid="stFileUploader"] button:hover {{
+            background-color: {BLOODSTONE} !important;
+            color: {VANILLA} !important;
+            border-color: {BLOODSTONE} !important;
+        }}
+
+        /* Download & standard buttons */
+        .stDownloadButton > button,
+        .stButton > button {{
+            background-color: {BLOODSTONE} !important;
+            color: {VANILLA} !important;
+            border: 1px solid {BLOODSTONE} !important;
+            font-weight: 600 !important;
+            border-radius: 999px !important;
+            padding: 0.55rem 1.35rem !important;
+            box-shadow: 0 4px 14px rgba(93, 13, 24, 0.16);
+            transition: background-color 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease !important;
+        }}
+        .stDownloadButton > button:hover,
+        .stButton > button:hover {{
+            background-color: {BLOODSTONE_DARK} !important;
+            color: {VANILLA} !important;
+            border-color: {BLOODSTONE_DARK} !important;
+            transform: translateY(-2px);
+            box-shadow: 0 7px 20px rgba(93, 13, 24, 0.24);
+        }}
+
+        /* Inline code badges */
+        code {{
+            background-color: {BLOODSTONE_TINT};
+            color: {BLOODSTONE};
+            border: 1px solid rgba(93, 13, 24, 0.14);
+            border-radius: 6px;
+            padding: 0.08rem 0.36rem;
+            font-size: 0.84em;
+        }}
+
+        .limit-list {{
+            margin: 0.35rem 0 0 1.15rem;
+            padding: 0;
+            color: {TEXT_DARK};
+            font-size: 0.9rem;
+            line-height: 1.7;
+        }}
+        .limit-list b {{
+            color: {BLOODSTONE};
+        }}
+        .meta-line {{
+            font-size: 0.9rem;
+            color: {TEXT_DARK};
+            line-height: 1.65;
+            margin: 0;
+        }}
+        .meta-line b {{
+            color: {BLOODSTONE};
+        }}
+        .muted {{
+            color: {TEXT_MUTED};
+        }}
+
+        /* Make equal-height About cards align cleanly */
+        .about-card {{
+            height: 100%;
+            min-height: 225px;
+        }}
+
+        /* Respect user motion preferences */
+        @media (prefers-reduced-motion: reduce) {{
+            *, *::before, *::after {{
+                animation: none !important;
+                transition: none !important;
+            }}
+            .kpi-card:hover,
+            .section-card:hover,
+            .mini-stat:hover,
+            .flow-step:hover,
+            div[data-testid="stPlotlyChart"]:hover,
+            .stDownloadButton > button:hover,
+            .stButton > button:hover,
+            section[data-testid="stSidebar"] div[role="radiogroup"] label:hover {{
+                transform: none !important;
+            }}
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def plotly_base_layout(height: int = 440) -> dict:
+    return dict(
+        height=height,
+        paper_bgcolor=CARD_BG,
+        plot_bgcolor=CARD_BG,
+        font=dict(
+            family="Inter, system-ui, Segoe UI, sans-serif",
+            color=TEXT_DARK,
+            size=12,
+        ),
+        margin=dict(l=20, r=24, t=54, b=42),
+        hoverlabel=dict(
+            bgcolor=CARD_BG,
+            bordercolor=BLOODSTONE,
+            font=dict(color=TEXT_DARK, size=12, family="Inter, system-ui, sans-serif"),
+        ),
+    )
+
+
+@st.cache_data(show_spinner="Running anomaly detection pipeline...")
+def load_default_pipeline() -> PipelineResult:
+    return run_pipeline(
+        gen_source=DEFAULT_GENERATION_PATH,
+        wea_source=DEFAULT_WEATHER_PATH,
+        gen_name=DEFAULT_GENERATION_PATH,
+        wea_name=DEFAULT_WEATHER_PATH,
+    )
+
+
+@st.cache_data(show_spinner="Running simulated fault comparison...")
+def load_comparison(
+    _result_key: tuple[str, str, int, int, float],
+    _df: pd.DataFrame,
+    _model,
+):
+    return run_method_comparison(_df, _model)
+
+
+def render_header(result: PipelineResult | None) -> None:
+    if result is None:
+        pill = "Awaiting valid CSV data"
+    else:
+        using_default = (
+            result.source_info["generation"] == DEFAULT_GENERATION_PATH
+            and result.source_info["weather"] == DEFAULT_WEATHER_PATH
+        )
+        pill = "Default: Plant 1 Data" if using_default else "Custom Uploaded Data"
+
+    wave_svg_front = (
+        '<svg viewBox="0 0 1200 60" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">'
+        '<path d="M0,32 C150,58 300,6 450,32 C600,58 750,6 900,32 C1050,58 1125,18 1200,32 L1200,60 L0,60 Z" '
+        f'fill="{SAGE}"/>'
+        "</svg>"
+    )
+    wave_svg_back = (
+        '<svg viewBox="0 0 1200 60" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">'
+        '<path d="M0,24 C200,2 400,54 600,24 C800,2 1000,54 1200,24 L1200,60 L0,60 Z" '
+        f'fill="{SAGE}"/>'
+        "</svg>"
+    )
+
+    st.markdown(
+        f"""
+        <div class="app-header">
+            <div class="app-header-inner">
+                <div>
+                    <div class="app-header-kicker">Solar PV Energy Monitoring Dashboard</div>
+                    <h1>{PROJECT_TITLE}</h1>
+                    <div class="app-header-sub">
+                        Daytime energy monitoring &middot; Weather-aware residual + peer comparison &middot; Isolation Forest
+                    </div>
+                </div>
+                <div class="source-pill">{pill}</div>
+            </div>
+            <div class="header-wave-wrap" aria-hidden="true">
+                <div class="header-wave-track back">{wave_svg_back}{wave_svg_back}</div>
+                <div class="header-wave-track front">{wave_svg_front}{wave_svg_front}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_overview(result: PipelineResult) -> None:
+    s = result.summary
+    st.markdown(
+        f"""
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-label">Inverters</div>
+                <div class="kpi-value">{s['n_inverters']:,}</div>
+                <div class="kpi-sub">Active units in Plant dataset</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Readings Analysed</div>
+                <div class="kpi-value">{s['n_readings']:,}</div>
+                <div class="kpi-sub">Daytime (IRRADIATION &gt; 0.05)</div>
+            </div>
+            <div class="kpi-card accent-bloodstone">
+                <div class="kpi-label">Total Anomalies</div>
+                <div class="kpi-value bloodstone">{s['total_anomalies']:,}</div>
+                <div class="kpi-sub">Isolation Forest flagged readings</div>
+            </div>
+            <div class="kpi-card accent-bloodstone">
+                <div class="kpi-label">Low-Output Anomalies</div>
+                <div class="kpi-value bloodstone">{s['low_output']:,}</div>
+                <div class="kpi-sub">Zero output: <b>{s['zero_output']:,}</b> &nbsp;&middot;&nbsp; Partial drop: <b>{s['partial_drop']:,}</b></div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    per_inv = result.per_inverter.copy()
+    top_two_labels = set(per_inv.head(2)["INVERTER_LABEL"].tolist())
+    plot_df = per_inv.iloc[::-1].reset_index(drop=True)
+
+    bar_colors = [
+        BLOODSTONE if lbl in top_two_labels else SAGE
+        for lbl in plot_df["INVERTER_LABEL"]
+    ]
+
+    fig = go.Figure(
+        go.Bar(
+            x=plot_df["low_output"],
+            y=plot_df["INVERTER_LABEL"],
+            orientation="h",
+            marker=dict(
+                color=bar_colors,
+                line=dict(color=CARD_BG, width=0.8),
+            ),
+            text=plot_df["low_output"],
+            textposition="outside",
+            textfont=dict(color=TEXT_DARK, size=11, family="Inter, system-ui, sans-serif"),
+            customdata=plot_df[["SOURCE_KEY", "zero_output", "partial_drop"]].to_numpy(),
+            hovertemplate=(
+                "<b>%{y}</b><br>"
+                "SOURCE_KEY: %{customdata[0]}<br>"
+                "Low-output anomalies: <b>%{x}</b><br>"
+                "Zero output: %{customdata[1]}<br>"
+                "Partial drop: %{customdata[2]}"
+                "<extra></extra>"
+            ),
+        )
+    )
+
+    max_val = int(plot_df["low_output"].max()) if not plot_df.empty else 1
+    layout = plotly_base_layout(height=490)
+    layout.update(
+        title=dict(
+            text="Suspected Low-Output Anomalies per Inverter (Top 2 Highlighted in Red)",
+            font=dict(
+                size=17,
+                color=BLOODSTONE,
+                family="Playfair Display, Georgia, serif",
+            ),
+            x=0.01,
+            y=0.96,
+        ),
+        margin=dict(l=76, r=46, t=58, b=48),
+        xaxis=dict(
+            title=dict(
+                text="Count of Suspected Low-Output Anomalies",
+                font=dict(color=TEXT_DARK, size=12),
+            ),
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+            zerolinecolor=SAGE,
+            range=[0, max(max_val * 1.15, 5)],
+        ),
+        yaxis=dict(
+            title="",
+            tickfont=dict(size=11, color=TEXT_DARK),
+            gridcolor="rgba(0,0,0,0)",
+        ),
+        showlegend=False,
+    )
+    fig.update_layout(**layout)
+
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+    top2_rows = per_inv.head(2)
+    if not top2_rows.empty:
+        top2_text = " &nbsp;|&nbsp; ".join(
+            f"<b>{r.INVERTER_LABEL}</b> (<code>{r.SOURCE_KEY}</code>): {r.low_output} cases "
+            f"({r.zero_output} zero, {r.partial_drop} partial)"
+            for r in top2_rows.itertuples()
+        )
+        st.markdown(
+            f"""
+            <div class="section-card delay-4" style="padding: 1rem 1.3rem;">
+                <span style="color:{BLOODSTONE}; font-weight:700;">&#9632; Priority Inspection (Top 2):</span>
+                &nbsp;{top2_text}
+                <br>
+                <span class="muted" style="font-size:0.82rem; display:inline-block; margin-top:0.35rem; line-height:1.5;">
+                    Inverters are labelled INV-01, INV-02, ... in sorted SOURCE_KEY order.
+                    Hover over any bar to view its original SOURCE_KEY and zero/partial breakdown.
+                    All counts represent suspected underperformance for inspection, not confirmed faults.
+                </span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def render_inverter_explorer(result: PipelineResult) -> None:
+    df = result.df
+    label_to_key = result.label_to_key
+    sorted_labels = sorted(label_to_key.keys())
+
+    default_label = result.per_inverter.iloc[0]["INVERTER_LABEL"]
+    default_inv_idx = (
+        sorted_labels.index(default_label) if default_label in sorted_labels else 0
+    )
+
+    col_sel1, col_sel2 = st.columns([1.2, 1.0])
+    with col_sel1:
+        selected_label = st.selectbox(
+            "Select Inverter",
+            options=sorted_labels,
+            index=default_inv_idx,
+            format_func=lambda lbl: f"{lbl}  ({label_to_key[lbl]})",
+        )
+    selected_key = label_to_key[selected_label]
+    inv_df = df[df["SOURCE_KEY"].astype(str) == selected_key].copy()
+
+    date_counts = (
+        inv_df.groupby("DATE")["low_output"].sum().astype(int).to_dict()
+    )
+    available_dates = sorted(date_counts.keys())
+
+    default_date_idx = 0
+    for idx, d in enumerate(available_dates):
+        if date_counts[d] > 0:
+            default_date_idx = idx
+            break
+
+    with col_sel2:
+        selected_date = st.selectbox(
+            "Select Date",
+            options=available_dates,
+            index=default_date_idx,
+            format_func=lambda d: (
+                f"{d.strftime('%Y-%m-%d')}  ({date_counts[d]} suspected)"
+                if date_counts[d] > 0
+                else d.strftime("%Y-%m-%d")
+            ),
+        )
+
+    day_df = inv_df[inv_df["DATE"] == selected_date].sort_values("DATE_TIME").copy()
+    suspected_df = day_df[day_df["low_output"]].copy()
+
+    n_day = len(day_df)
+    n_susp = int(day_df["low_output"].sum())
+    n_zero = int(day_df["zero_output"].sum())
+    n_part = int(day_df["partial_drop"].sum())
+
+    m1, m2, m3, m4 = st.columns(4)
+    for col, lbl, val, is_accent in [
+        (m1, "Daytime Readings", f"{n_day:,}", False),
+        (m2, "Suspected Low-Output", f"{n_susp:,}", n_susp > 0),
+        (m3, "Zero Output", f"{n_zero:,}", n_zero > 0),
+        (m4, "Partial Drop", f"{n_part:,}", n_part > 0),
+    ]:
+        cls = "accent-bloodstone" if is_accent else ""
+        vcls = "bloodstone" if is_accent else ""
+        with col:
+            st.markdown(
+                f"""
+                <div class="mini-stat {cls}">
+                    <div class="mini-stat-label">{lbl}</div>
+                    <div class="mini-stat-value {vcls}">{val}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=day_df["DATE_TIME"],
+            y=day_df["peer_median"],
+            mode="lines",
+            name="Median of All Inverters",
+            line=dict(color=SAGE, width=2.4, dash="dash"),
+            hovertemplate="Median: %{y:,.1f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=day_df["DATE_TIME"],
+            y=day_df["DC_POWER"],
+            mode="lines+markers",
+            name=f"{selected_label} DC Power",
+            line=dict(color=SAGE_DEEP, width=2.6),
+            marker=dict(size=5, color=SAGE_DEEP),
+            hovertemplate=f"{selected_label}: %{{y:,.1f}}<extra></extra>",
+        )
+    )
+    if not suspected_df.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=suspected_df["DATE_TIME"],
+                y=suspected_df["DC_POWER"],
+                mode="markers",
+                name="Suspected Low-Output Problem",
+                marker=dict(
+                    color=BLOODSTONE,
+                    size=11,
+                    symbol="circle",
+                    line=dict(color=VANILLA, width=1.6),
+                ),
+                customdata=suspected_df[["peer_median", "peer_ratio"]].to_numpy(),
+                hovertemplate=(
+                    "<b>Suspected Problem</b><br>"
+                    "Time: %{x|%H:%M}<br>"
+                    "DC Power: %{y:,.1f}<br>"
+                    "Peer Median: %{customdata[0]:,.1f}<br>"
+                    "Peer Ratio: %{customdata[1]:.3f}"
+                    "<extra></extra>"
+                ),
+            )
+        )
+
+    layout = plotly_base_layout(height=425)
+    layout.update(
+        title=dict(
+            text=(
+                f"{selected_label} ({selected_key}) vs Peer Median — "
+                f"{selected_date.strftime('%Y-%m-%d')}"
+            ),
+            font=dict(
+                size=16,
+                color=BLOODSTONE,
+                family="Playfair Display, Georgia, serif",
+            ),
+            x=0.01,
+            y=0.96,
+        ),
+        margin=dict(l=66, r=26, t=58, b=82),
+        xaxis=dict(
+            title=dict(text="Time", font=dict(color=TEXT_DARK, size=12), standoff=10),
+            tickformat="%H:%M",
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+        ),
+        yaxis=dict(
+            title=dict(text="DC Power", font=dict(color=TEXT_DARK, size=12)),
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+            zerolinecolor=SAGE,
+        ),
+        hovermode="x unified",
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.20,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=11, color=TEXT_DARK),
+        ),
+    )
+    fig.update_layout(**layout)
+
+    st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+    st.markdown(
+        f"""
+        <div class="section-card delay-3" style="padding: 1rem 1.3rem; margin-bottom: 0.85rem;">
+            <div class="section-title" style="margin-bottom:0.25rem;">
+                Suspected Low-Output Readings — {selected_label} ({selected_date.strftime('%Y-%m-%d')})
+            </div>
+            <div class="section-desc" style="margin-bottom:0;">
+                These readings are flagged by Isolation Forest with peer ratio &lt; 0.9 and represent
+                <b>suspected problems</b> requiring field inspection (never confirmed faults).
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if suspected_df.empty:
+        st.markdown(
+            f"""
+            <div class="ok-banner">
+                No suspected low-output problems detected for <b>{selected_label}</b> on
+                <b>{selected_date.strftime('%Y-%m-%d')}</b>.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        table_df = pd.DataFrame(
+            {
+                "Time": suspected_df["DATE_TIME"].dt.strftime("%Y-%m-%d %H:%M"),
+                "DC power": suspected_df["DC_POWER"].round(2),
+                "Median": suspected_df["peer_median"].round(2),
+                "Peer ratio": suspected_df["peer_ratio"].round(4),
+                "Category": suspected_df["DC_POWER"].apply(
+                    lambda v: "Zero output" if v == 0 else "Partial drop"
+                ),
+            }
+        ).reset_index(drop=True)
+
+        st.dataframe(table_df, width="stretch", hide_index=True)
+
+        csv_bytes = table_df.to_csv(index=False).encode("utf-8")
+        st.markdown("<div style='height:0.45rem;'></div>", unsafe_allow_html=True)
+        st.download_button(
+            label="Download Suspected Readings (CSV)",
+            data=csv_bytes,
+            file_name=f"{selected_label}_{selected_date.strftime('%Y-%m-%d')}_suspected_problems.csv",
+            mime="text/csv",
+        )
+
+
+def render_method_comparison(result: PipelineResult) -> None:
+    st.markdown(
+        """
+        <div class="note-banner">
+            <b>Note on Simulated Faults:</b> The comparison below evaluates both models on
+            <b>artificially injected (simulated) power drops</b>, not real labeled fault records.
+            Results illustrate relative detection sensitivity under controlled partial-output drops.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    cache_key = (
+        result.source_info["generation"],
+        result.source_info["weather"],
+        result.summary["n_readings"],
+        result.summary["total_anomalies"],
+        round(float(result.df["DC_POWER"].sum()), 2),
+    )
+    comp = load_comparison(cache_key, result.df, result.model)
+    mdf = comp.metrics_df
+
+    basic_row = mdf[mdf["Method"] == "Basic"].iloc[0]
+    prop_row = mdf[mdf["Method"] == "Proposed"].iloc[0]
+
+    st.markdown(
+        f"""
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-label">Simulated Faults</div>
+                <div class="kpi-value">{comp.n_simulated_faults:,}</div>
+                <div class="kpi-sub">2% of {comp.n_rows:,} rows (peer_ratio &gt; 0.9)</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Basic Recall</div>
+                <div class="kpi-value">{basic_row['Recall']:.2f}</div>
+                <div class="kpi-sub">DC_POWER, IRRADIATION</div>
+            </div>
+            <div class="kpi-card accent-bloodstone">
+                <div class="kpi-label">Proposed Recall</div>
+                <div class="kpi-value bloodstone">{prop_row['Recall']:.2f}</div>
+                <div class="kpi-sub">residual, peer_ratio, IRRADIATION</div>
+            </div>
+            <div class="kpi-card accent-bloodstone">
+                <div class="kpi-label">Proposed F1 Score</div>
+                <div class="kpi-value bloodstone">{prop_row['F1 Score']:.2f}</div>
+                <div class="kpi-sub">vs Basic F1: {basic_row['F1 Score']:.2f}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    metrics = ["Precision", "Recall", "F1 Score"]
+    basic_vals = [float(basic_row[m]) for m in metrics]
+    prop_vals = [float(prop_row[m]) for m in metrics]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            name="Basic (DC_POWER, IRRADIATION)",
+            x=metrics,
+            y=basic_vals,
+            marker=dict(color=SAGE, line=dict(color=CARD_BG, width=0.8)),
+            text=[f"{v:.3f}" for v in basic_vals],
+            textposition="outside",
+            textfont=dict(color=TEXT_DARK, size=12, family="Inter, system-ui, sans-serif"),
+            hovertemplate="<b>Basic</b> — %{x}: <b>%{y:.4f}</b><extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            name="Proposed (residual, peer_ratio, IRRADIATION)",
+            x=metrics,
+            y=prop_vals,
+            marker=dict(color=BLOODSTONE, line=dict(color=CARD_BG, width=0.8)),
+            text=[f"{v:.3f}" for v in prop_vals],
+            textposition="outside",
+            textfont=dict(color=BLOODSTONE, size=12, family="Inter, system-ui, sans-serif"),
+            hovertemplate="<b>Proposed</b> — %{x}: <b>%{y:.4f}</b><extra></extra>",
+        )
+    )
+
+    layout = plotly_base_layout(height=400)
+    layout.update(
+        barmode="group",
+        bargap=0.32,
+        bargroupgap=0.14,
+        title=dict(
+            text="Basic vs Proposed Isolation Forest — Simulated Fault Detection Metrics",
+            font=dict(
+                size=16,
+                color=BLOODSTONE,
+                family="Playfair Display, Georgia, serif",
+            ),
+            x=0.01,
+            y=0.96,
+        ),
+        margin=dict(l=60, r=26, t=58, b=76),
+        yaxis=dict(
+            title=dict(text="Score", font=dict(color=TEXT_DARK, size=12)),
+            tickfont=dict(color=TEXT_DARK, size=11),
+            range=[0, 1.15],
+            gridcolor=SAGE_GRID,
+            zerolinecolor=SAGE,
+        ),
+        xaxis=dict(
+            title="",
+            tickfont=dict(color=TEXT_DARK, size=12),
+        ),
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.16,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=11, color=TEXT_DARK),
+        ),
+    )
+    fig.update_layout(**layout)
+
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+    display_df = mdf.copy()
+    for col in ("Precision", "Recall", "F1 Score"):
+        display_df[col] = display_df[col].map(lambda v: f"{v:.4f}")
+
+    st.markdown(
+        "<div class='section-title' style='margin:0.35rem 0 0.55rem 0;'>Metric Comparison Table</div>",
+        unsafe_allow_html=True,
+    )
+    st.dataframe(display_df, width="stretch", hide_index=True)
+
+    st.markdown(
+        f"""
+        <div class="section-card delay-4" style="padding: 1rem 1.3rem; margin-top: 1rem;">
+            <p class="meta-line">
+                <b>Simulation Protocol:</b> Copied {comp.n_rows:,} daytime rows &rarr; selected
+                {comp.n_simulated_faults:,} rows without replacement (<code>default_rng(42)</code>) from
+                {comp.n_eligible:,} rows with <code>peer_ratio &gt; 0.9</code> &rarr; multiplied their
+                <code>DC_POWER</code> by <code>Uniform(0.3, 0.7)</code> &rarr; recomputed
+                <code>residual</code> with the already fitted linear regression and recomputed
+                <code>peer_ratio</code> &rarr; evaluated two <code>IsolationForest</code> models
+                (<code>n_estimators=200</code>, <code>contamination=0.04</code>, <code>random_state=42</code>).
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_about() -> None:
+    st.markdown(
+        """
+        <div class="section-card delay-1">
+            <div class="section-title">The Problem</div>
+            <p class="meta-line">
+                Utility-scale solar PV plants monitor dozens of inverters simultaneously, yet sudden
+                weather swings (passing clouds, irradiation drops, module heating) cause power fluctuations
+                that look similar to genuine equipment underperformance. Because real-world generation logs
+                rarely include labeled fault records, this mini project applies an unsupervised
+                <b>Isolation Forest</b> combined with weather-aware residuals and peer-inverter comparison
+                to flag abnormal daytime readings and localize suspected low-output inverters.
+            </p>
+        </div>
+
+        <div class="section-card delay-2">
+            <div class="section-title">Pipeline Flow Diagram</div>
+            <div class="flow-wrap">
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 1</div>
+                    <div class="flow-step-title">Data</div>
+                    <div class="flow-step-sub">Merge generation &amp; weather CSVs; filter daytime (IRRADIATION &gt; 0.05)</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 2</div>
+                    <div class="flow-step-title">Weather-Aware Features</div>
+                    <div class="flow-step-sub">Fit LinearRegression on IRRADIATION &amp; MODULE_TEMPERATURE; compute residual</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 3</div>
+                    <div class="flow-step-title">Peer Comparison</div>
+                    <div class="flow-step-sub">Compute peer_ratio = DC_POWER / (timestamp median + 1)</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 4</div>
+                    <div class="flow-step-title">Isolation Forest</div>
+                    <div class="flow-step-sub">200 trees, contamination 0.02 on residual, peer_ratio &amp; IRRADIATION</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 5</div>
+                    <div class="flow-step-title">Localization</div>
+                    <div class="flow-step-sub">Rank inverters by anomalies with peer_ratio &lt; 0.9 (zero vs partial)</div>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown(
+            """
+            <div class="section-card about-card delay-3">
+                <div class="section-title">Limitations</div>
+                <ul class="limit-list">
+                    <li><b>Inverter-level only:</b> Localizes suspected underperformance to an inverter, not to individual strings, panels, wiring, or connectors.</li>
+                    <li><b>No real fault labels:</b> The dataset does not provide verified maintenance or failure logs, so flagged readings represent suspected issues rather than confirmed faults.</li>
+                    <li><b>Simulated test faults:</b> The Method Comparison page injects artificial power drops (0.3&times;&ndash;0.7&times; of DC power) to benchmark detection models.</li>
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            """
+            <div class="section-card about-card delay-4">
+                <div class="section-title">References &amp; Data Source</div>
+                <p class="meta-line" style="margin-bottom:0.8rem;">
+                    <b>Base Paper:</b><br>
+                    Kabir, Shufian and Zishan, <i>ICREST 2023</i>
+                </p>
+                <p class="meta-line" style="margin-bottom:0.8rem;">
+                    <b>Data Source Credit:</b><br>
+                    "Solar Power Generation Data" by Ani Kannal, Kaggle
+                </p>
+                <p class="meta-line muted" style="font-size:0.82rem;">
+                    Core logic mirrors <code>pv_anomaly.py</code> with
+                    <code>LinearRegression</code>, <code>IsolationForest(n_estimators=200, contamination=0.02, random_state=42)</code>,
+                    and <code>peer_ratio &lt; 0.9</code>.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def main() -> None:
+    inject_styles()
+
+    with st.sidebar:
+        st.markdown(
+            """
+            <div class="sidebar-brand">
+                <div class="sidebar-brand-title">&#9728; Solar PV Monitor</div>
+                <div class="sidebar-brand-sub">Mini Project Dashboard</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        page = st.radio(
+            "Navigation",
+            options=["Overview", "Inverter Explorer", "Method Comparison", "About"],
+            index=0,
+        )
+
+        st.markdown("---")
+        st.markdown(
+            "<div class='sidebar-section-label'>Upload Data (Optional)</div>",
+            unsafe_allow_html=True,
+        )
+        gen_upload = st.file_uploader(
+            "Generation CSV",
+            type=["csv"],
+            help="Leave empty to use Plant_1_Generation_Data.csv. DATE_TIME parsed with dayfirst=True.",
+        )
+        wea_upload = st.file_uploader(
+            "Weather CSV",
+            type=["csv"],
+            help="Leave empty to use Plant_1_Weather_Sensor_Data.csv. DATE_TIME parsed normally.",
+        )
+
+        st.markdown(
+            """
+            <div class="sidebar-settings-card">
+                <b>Model Settings</b><br>
+                Daytime: IRRADIATION &gt; 0.05<br>
+                Forest: 200 trees, contam. 0.02<br>
+                Seed: random_state = 42<br>
+                Localization: peer_ratio &lt; 0.9
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    result: PipelineResult | None = None
+    error_message: str | None = None
+
+    try:
+        if gen_upload is not None or wea_upload is not None:
+            gen_src = gen_upload if gen_upload is not None else DEFAULT_GENERATION_PATH
+            wea_src = wea_upload if wea_upload is not None else DEFAULT_WEATHER_PATH
+            gen_name = gen_upload.name if gen_upload is not None else DEFAULT_GENERATION_PATH
+            wea_name = wea_upload.name if wea_upload is not None else DEFAULT_WEATHER_PATH
+            result = run_pipeline(
+                gen_source=gen_src,
+                wea_source=wea_src,
+                gen_name=gen_name,
+                wea_name=wea_name,
+            )
+        else:
+            result = load_default_pipeline()
+    except ValueError as exc:
+        error_message = str(exc)
+    except Exception as exc:
+        error_message = f"Unexpected error while processing data: {exc}"
+
+    render_header(result)
+
+    if error_message is not None or result is None:
+        st.error(
+            f"**Data loading error:** {error_message}\n\n"
+            "Please upload valid generation and weather CSV files in the sidebar, "
+            "or remove the uploaded file(s) to revert to the default Plant 1 dataset."
+        )
+        return
+
+    if gen_upload is not None and wea_upload is None:
+        st.info(
+            "Using uploaded **generation CSV** paired with default **Plant_1_Weather_Sensor_Data.csv**."
+        )
+    elif wea_upload is not None and gen_upload is None:
+        st.info(
+            "Using default **Plant_1_Generation_Data.csv** paired with uploaded **weather CSV**."
+        )
+
+    if page == "Overview":
+        render_overview(result)
+    elif page == "Inverter Explorer":
+        render_inverter_explorer(result)
+    elif page == "Method Comparison":
+        render_method_comparison(result)
+    else:
+        render_about()
+
+
+if __name__ == "__main__":
+    main()
