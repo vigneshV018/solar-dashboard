@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -13,6 +16,14 @@ from pipeline import (
     run_method_comparison,
     run_pipeline,
 )
+from string_demo import (
+    StringDemoResult,
+    analyze_string_data,
+    generate_sample_string_data,
+    sample_string_csv_bytes,
+)
+
+HERO_IMAGE_PATH = "background.jpg"
 
 # Design palette — strictly Vanilla Custard, Misty Sage, Bloodstone, white, near-black & tints
 VANILLA = "#FFF9EB"
@@ -724,11 +735,152 @@ def inject_styles() -> None:
             min-height: 225px;
         }}
 
+        /* Hero image (Overview page only) with CSS scroll-driven fade */
+        @keyframes heroScrollFade {{
+            from {{
+                opacity: 1;
+                transform: translateY(0);
+            }}
+            to {{
+                opacity: 0;
+                transform: translateY(-28px);
+            }}
+        }}
+        .hero-image-wrap {{
+            position: relative;
+            width: 100%;
+            height: 60vh;
+            max-height: 480px;
+            border-radius: 18px;
+            overflow: hidden;
+            margin-bottom: 1.15rem;
+            box-shadow: var(--shadow-soft);
+            pointer-events: none;
+            background-color: {SAGE_PALE};
+        }}
+        .hero-image-wrap img {{
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center 45%;
+            display: block;
+            pointer-events: none;
+        }}
+        .hero-image-fade {{
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 42%;
+            background: linear-gradient(
+                to bottom,
+                rgba(255, 249, 235, 0) 0%,
+                rgba(255, 249, 235, 0.72) 68%,
+                {VANILLA} 100%
+            );
+            pointer-events: none;
+        }}
+        @supports (animation-timeline: view()) {{
+            .hero-image-wrap {{
+                animation: heroScrollFade linear both;
+                animation-timeline: view();
+                animation-range: exit 0% exit 100%;
+            }}
+        }}
+
+        /* Phone responsive layout (under 640px) */
+        @media (max-width: 640px) {{
+            html, body, .stApp {{
+                overflow-x: clip !important;
+                max-width: 100vw !important;
+            }}
+            .block-container {{
+                padding-top: 0.9rem !important;
+                padding-bottom: 1.75rem !important;
+                padding-left: 0.9rem !important;
+                padding-right: 0.9rem !important;
+                max-width: 100vw !important;
+                overflow-x: clip !important;
+            }}
+            .hero-image-wrap {{
+                height: 220px !important;
+                max-height: 220px !important;
+                border-radius: 14px !important;
+                margin-bottom: 0.85rem !important;
+            }}
+            .app-header {{
+                padding: 1.25rem 1.15rem 2.7rem 1.15rem !important;
+                border-radius: 16px !important;
+                margin-bottom: 1.05rem !important;
+            }}
+            .app-header h1 {{
+                font-size: 1.22rem !important;
+                line-height: 1.3 !important;
+            }}
+            .app-header-sub {{
+                font-size: 0.79rem !important;
+            }}
+            .source-pill {{
+                font-size: 0.72rem !important;
+                padding: 0.28rem 0.72rem !important;
+            }}
+            .kpi-grid {{
+                grid-template-columns: 1fr !important;
+                gap: 0.8rem !important;
+                margin-bottom: 1rem !important;
+            }}
+            .kpi-card {{
+                padding: 1rem 1.1rem !important;
+                border-radius: 16px !important;
+            }}
+            .kpi-value {{
+                font-size: 1.75rem !important;
+            }}
+            .mini-stat {{
+                margin-bottom: 0.5rem !important;
+                padding: 0.8rem 0.95rem !important;
+            }}
+            .section-card {{
+                padding: 1rem 1.05rem !important;
+                border-radius: 16px !important;
+            }}
+            .section-title {{
+                font-size: 1.08rem !important;
+            }}
+            .flow-wrap {{
+                flex-direction: column !important;
+                gap: 0.4rem !important;
+            }}
+            .flow-step {{
+                min-width: 0 !important;
+                width: 100% !important;
+            }}
+            .flow-arrow {{
+                transform: rotate(90deg);
+                font-size: 1rem !important;
+                line-height: 1 !important;
+                padding: 0 !important;
+            }}
+            div[data-testid="stPlotlyChart"] {{
+                padding: 0.4rem 0.25rem 0.2rem 0.25rem !important;
+                border-radius: 16px !important;
+                overflow-x: hidden !important;
+            }}
+            div[data-testid="stDataFrame"] {{
+                border-radius: 16px !important;
+                max-width: 100% !important;
+            }}
+        }}
+
         /* Respect user motion preferences */
         @media (prefers-reduced-motion: reduce) {{
             *, *::before, *::after {{
                 animation: none !important;
                 transition: none !important;
+            }}
+            .hero-image-wrap {{
+                opacity: 1 !important;
+                transform: none !important;
             }}
             .kpi-card:hover,
             .section-card:hover,
@@ -783,6 +935,42 @@ def load_comparison(
     _model,
 ):
     return run_method_comparison(_df, _model)
+
+
+@st.cache_data(show_spinner=False)
+def load_hero_image_uri(image_path: str = HERO_IMAGE_PATH) -> str | None:
+    """Read relative hero image as base64 data URI; return None cleanly if missing."""
+    path = Path(image_path)
+    if not path.is_file():
+        return None
+    try:
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f"data:image/jpeg;base64,{encoded}"
+    except OSError:
+        return None
+
+
+@st.cache_data(show_spinner="Running string-level anomaly detection...")
+def load_sample_string_result() -> StringDemoResult:
+    return analyze_string_data(
+        generate_sample_string_data(),
+        source_name="Simulated Sample (INV-01)",
+    )
+
+
+def render_hero_image() -> None:
+    data_uri = load_hero_image_uri(HERO_IMAGE_PATH)
+    if data_uri is None:
+        return
+    st.markdown(
+        f"""
+        <div class="hero-image-wrap" aria-hidden="true">
+            <img src="{data_uri}" alt="Solar PV array at sunrise" />
+            <div class="hero-image-fade"></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_header(result: PipelineResult | None) -> None:
@@ -1363,6 +1551,311 @@ def render_method_comparison(result: PipelineResult) -> None:
     )
 
 
+def render_string_demo() -> None:
+    st.markdown(
+        """
+        <div class="section-card delay-1">
+            <div class="section-title">String Level Demo (SMU Current)</div>
+            <p class="meta-line">
+                The main pages find which inverter may have a problem. This page uses String Monitoring
+                Unit (SMU) current readings to find the suspected string, so the maintainer can check
+                about 20 panels instead of 100 (assuming 5 strings of 20 panels).
+            </p>
+        </div>
+
+        <div class="section-card delay-2" style="padding: 1rem 1.3rem;">
+            <div class="section-title" style="margin-bottom:0.45rem;">How to use</div>
+            <div class="flow-wrap" style="margin:0.25rem 0 0 0;">
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 1</div>
+                    <div class="flow-step-title">Find Inverter</div>
+                    <div class="flow-step-sub">Identify the problem inverter on Overview or Inverter Explorer.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 2</div>
+                    <div class="flow-step-title">Get String CSV</div>
+                    <div class="flow-step-sub">Export its string data as CSV or download the simulated sample below.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 3</div>
+                    <div class="flow-step-title">Upload CSV</div>
+                    <div class="flow-step-sub">Upload the file using the uploader below to run detection.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 4</div>
+                    <div class="flow-step-title">Read String</div>
+                    <div class="flow-step-sub">Check the suspected string card, chart dots, and table.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 5</div>
+                    <div class="flow-step-title">Inspect Panels</div>
+                    <div class="flow-step-sub">Visually inspect that string's panels on site.</div>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    col_up, col_fmt = st.columns([1.15, 1.0])
+    with col_up:
+        string_upload = st.file_uploader(
+            "Upload String Current CSV",
+            type=["csv"],
+            key="string_demo_uploader",
+            help="Required columns: DATE_TIME, INVERTER_ID, STRING_ID, CURRENT",
+        )
+        st.download_button(
+            label="Download Sample CSV (Simulated — INV-01)",
+            data=sample_string_csv_bytes(),
+            file_name="sample_string_data_simulated.csv",
+            mime="text/csv",
+            help="Simulated 1-day 15-minute data for INV-01 (5 strings; S3 reduced 30–50% for a few hours).",
+        )
+    with col_fmt:
+        st.markdown(
+            """
+            <div class="section-card" style="padding:0.9rem 1.15rem; margin-bottom:0.6rem;">
+                <div class="section-title" style="font-size:1rem; margin-bottom:0.35rem;">CSV Format Example</div>
+                <p class="meta-line muted" style="font-size:0.8rem; margin-bottom:0.45rem;">
+                    Required columns: <code>DATE_TIME</code>, <code>INVERTER_ID</code>,
+                    <code>STRING_ID</code>, <code>CURRENT</code> (at least 3 strings per inverter).
+                </p>
+                <div style="font-family:monospace; font-size:0.78rem; background:#FFF9EB; border:1px solid rgba(159,178,172,0.7); border-radius:10px; padding:0.55rem 0.7rem; color:#2B1A1C; overflow-x:auto; white-space:pre;">DATE_TIME,INVERTER_ID,STRING_ID,CURRENT
+2020-05-15 10:00,INV-01,S1,7.82
+2020-05-15 10:00,INV-01,S2,7.91
+2020-05-15 10:00,INV-01,S3,4.55</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # Analyze uploaded CSV, or display the simulated sample by default
+    try:
+        if string_upload is not None:
+            result = analyze_string_data(string_upload, source_name=string_upload.name)
+            st.markdown(
+                f"""
+                <div class="note-banner" style="margin-top:0.4rem;">
+                    <b>Analysing uploaded file:</b> <code>{string_upload.name}</code>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        else:
+            result = load_sample_string_result()
+            st.markdown(
+                """
+                <div class="note-banner" style="margin-top:0.4rem;">
+                    <b>Showing Simulated Sample Data:</b> <code>INV-01</code>, 5 strings (S1–S5),
+                    one day at 15-minute intervals, with <b>S3 reduced by 30–50%</b> for a few hours.
+                    Upload your own SMU CSV above to analyse real readings.
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+    except ValueError as exc:
+        st.error(f"**String CSV error:** {exc}")
+        return
+    except Exception as exc:
+        st.error(f"**Unexpected error processing string CSV:** {exc}")
+        return
+
+    s = result.summary
+    top_label = (
+        f"{s['top_string']} ({s['top_string_count']})"
+        if s["top_string"] != "None"
+        else "None"
+    )
+    top_accent = "accent-bloodstone" if s["n_suspected"] > 0 else ""
+    top_val_cls = "bloodstone" if s["n_suspected"] > 0 else ""
+
+    st.markdown(
+        f"""
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-label">Strings Analysed</div>
+                <div class="kpi-value">{s['n_strings']:,}</div>
+                <div class="kpi-sub">Across {s['n_inverters']:,} inverter(s)</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Active Readings</div>
+                <div class="kpi-value">{s['n_readings_active']:,}</div>
+                <div class="kpi-sub">Skipped near-zero medians: {s['n_skipped_near_zero']:,}</div>
+            </div>
+            <div class="kpi-card {top_accent}">
+                <div class="kpi-label">Suspected Readings</div>
+                <div class="kpi-value {top_val_cls}">{s['n_suspected']:,}</div>
+                <div class="kpi-sub">Flagged &amp; ratio &lt; 0.9</div>
+            </div>
+            <div class="kpi-card {top_accent}">
+                <div class="kpi-label">Top Suspected String</div>
+                <div class="kpi-value {top_val_cls}">{top_label}</div>
+                <div class="kpi-sub">Most suspected low-current points</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Inverter selector when CSV has multiple inverters
+    inv_options = sorted(result.active_df["INVERTER_ID"].unique().tolist())
+    if len(inv_options) > 1:
+        chosen_inv = st.selectbox("Select Inverter", options=inv_options, index=0)
+    else:
+        chosen_inv = inv_options[0]
+
+    inv_active = result.active_df[result.active_df["INVERTER_ID"] == chosen_inv].sort_values(
+        ["DATE_TIME", "STRING_ID"]
+    )
+    inv_suspected = result.suspected_df[result.suspected_df["INVERTER_ID"] == chosen_inv].copy()
+
+    # Palette shades strictly from Misty Sage and Bloodstone
+    sage_shades = ["#9FB2AC", "#7D948D", "#B7C6C1", "#687E77", "#8EA39D", "#A9BBB5"]
+    string_ids = sorted(inv_active["STRING_ID"].unique().tolist())
+    suspected_strings = set(inv_suspected["STRING_ID"].unique().tolist())
+
+    fig = go.Figure()
+    for idx, s_id in enumerate(string_ids):
+        sub = inv_active[inv_active["STRING_ID"] == s_id].sort_values("DATE_TIME")
+        is_susp_string = s_id in suspected_strings
+        line_color = SAGE_DEEP if is_susp_string else sage_shades[idx % len(sage_shades)]
+        fig.add_trace(
+            go.Scatter(
+                x=sub["DATE_TIME"],
+                y=sub["CURRENT"],
+                mode="lines",
+                name=f"{s_id} (suspected)" if is_susp_string else s_id,
+                line=dict(
+                    color=line_color,
+                    width=2.6 if is_susp_string else 1.9,
+                    dash="solid" if is_susp_string else "dot",
+                ),
+                hovertemplate=f"<b>{s_id}</b>: %{{y:.2f}} A<extra></extra>",
+            )
+        )
+
+    if not inv_suspected.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=inv_suspected["DATE_TIME"],
+                y=inv_suspected["CURRENT"],
+                mode="markers",
+                name="Suspected Low-Current Point",
+                marker=dict(
+                    color=BLOODSTONE,
+                    size=10,
+                    symbol="circle",
+                    line=dict(color=VANILLA, width=1.4),
+                ),
+                customdata=inv_suspected[["STRING_ID", "string_median", "ratio"]].to_numpy(),
+                hovertemplate=(
+                    "<b>Suspected: %{customdata[0]}</b><br>"
+                    "Time: %{x|%Y-%m-%d %H:%M}<br>"
+                    "Current: %{y:.2f} A<br>"
+                    "Median: %{customdata[1]:.2f} A<br>"
+                    "Ratio: %{customdata[2]:.3f}"
+                    "<extra></extra>"
+                ),
+            )
+        )
+
+    layout = plotly_base_layout(height=410)
+    layout.update(
+        title=dict(
+            text=f"String Current Readings — {chosen_inv}",
+            font=dict(
+                size=16,
+                color=BLOODSTONE,
+                family="Playfair Display, Georgia, serif",
+            ),
+            x=0.01,
+            y=0.96,
+        ),
+        margin=dict(l=58, r=24, t=56, b=88),
+        xaxis=dict(
+            title=dict(text="Time", font=dict(color=TEXT_DARK, size=12), standoff=10),
+            tickformat="%H:%M",
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+        ),
+        yaxis=dict(
+            title=dict(text="Current (A)", font=dict(color=TEXT_DARK, size=12)),
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+            zerolinecolor=SAGE,
+        ),
+        hovermode="x unified",
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.22,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=11, color=TEXT_DARK),
+        ),
+    )
+    fig.update_layout(**layout)
+
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.markdown(
+        '<p class="meta-line muted" style="font-size:0.86rem; margin:-0.45rem 0 1rem 0.25rem;">'
+        'Each line tracks one string\'s electrical current over the day, and dark red dots mark '
+        'moments when a string dropped noticeably below the middle reading of its peers.</p>',
+        unsafe_allow_html=True,
+    )
+
+    if inv_suspected.empty:
+        st.markdown(
+            f"""
+            <div class="ok-banner">
+                No suspected low-current strings were detected for <b>{chosen_inv}</b>.
+                All active string readings stayed consistent with their peer median.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f"<div class='section-title' style='margin:0.35rem 0 0.45rem 0;'>"
+            f"Suspected String Readings — {chosen_inv}</div>",
+            unsafe_allow_html=True,
+        )
+        out_df = pd.DataFrame(
+            {
+                "Time": inv_suspected["DATE_TIME"].dt.strftime("%Y-%m-%d %H:%M"),
+                "Inverter": inv_suspected["INVERTER_ID"],
+                "String": inv_suspected["STRING_ID"],
+                "Current (A)": inv_suspected["CURRENT"].round(3),
+                "Median (A)": inv_suspected["string_median"].round(3),
+                "Ratio": inv_suspected["ratio"].round(4),
+            }
+        ).reset_index(drop=True)
+
+        st.dataframe(out_df, width="stretch", hide_index=True)
+
+        st.markdown("<div style='height:0.45rem;'></div>", unsafe_allow_html=True)
+        st.download_button(
+            label="Download Suspected String Readings (CSV)",
+            data=out_df.to_csv(index=False).encode("utf-8"),
+            file_name=f"{chosen_inv}_suspected_strings.csv",
+            mime="text/csv",
+        )
+
+    st.markdown(
+        """
+        <div class="note-banner" style="margin-top:1.1rem; margin-bottom:0;">
+            <b>Important Note:</b> Tested with simulated data only. Finds a suspected string, not a single panel, and does not confirm the cause.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_about() -> None:
     st.markdown(
         """
@@ -1471,7 +1964,13 @@ def main() -> None:
 
         page = st.radio(
             "Navigation",
-            options=["Overview", "Inverter Explorer", "Method Comparison", "About"],
+            options=[
+                "Overview",
+                "Inverter Explorer",
+                "Method Comparison",
+                "String Level Demo",
+                "About",
+            ],
             index=0,
         )
 
@@ -1526,6 +2025,9 @@ def main() -> None:
     except Exception as exc:
         error_message = f"Unexpected error while processing data: {exc}"
 
+    if page == "Overview":
+        render_hero_image()
+
     render_header(result)
 
     if error_message is not None or result is None:
@@ -1551,6 +2053,8 @@ def main() -> None:
         render_inverter_explorer(result)
     elif page == "Method Comparison":
         render_method_comparison(result)
+    elif page == "String Level Demo":
+        render_string_demo()
     else:
         render_about()
 
