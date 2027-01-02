@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -21,6 +24,13 @@ from string_demo import (
     analyze_string_data,
     generate_sample_string_data,
     sample_string_csv_bytes,
+)
+from string_fault import (
+    DEFAULT_TEST_PATH,
+    DEFAULT_TRAIN_PATH,
+    STRINGS as MODEL_STRINGS,
+    StringFaultResult,
+    run_string_fault_detection,
 )
 
 HERO_IMAGE_PATH = "background.jpg"
@@ -359,8 +369,22 @@ def inject_styles() -> None:
             gap: 1.15rem;
             margin-bottom: 1.35rem;
         }}
+        .kpi-grid-5 {{
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 0.95rem;
+            margin-bottom: 1.35rem;
+        }}
+        @media (max-width: 1080px) {{
+            .kpi-grid-5 {{
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }}
+        }}
         @media (max-width: 980px) {{
             .kpi-grid {{
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }}
+            .kpi-grid-5 {{
                 grid-template-columns: repeat(2, minmax(0, 1fr));
             }}
         }}
@@ -824,7 +848,8 @@ def inject_styles() -> None:
                 font-size: 0.72rem !important;
                 padding: 0.28rem 0.72rem !important;
             }}
-            .kpi-grid {{
+            .kpi-grid,
+            .kpi-grid-5 {{
                 grid-template-columns: 1fr !important;
                 gap: 0.8rem !important;
                 margin-bottom: 1rem !important;
@@ -958,6 +983,39 @@ def load_sample_string_result() -> StringDemoResult:
     )
 
 
+@st.cache_resource(show_spinner=False)
+def load_string_fault_result() -> StringFaultResult:
+    return run_string_fault_detection(
+        train_source=DEFAULT_TRAIN_PATH,
+        test_source=DEFAULT_TEST_PATH,
+        train_name=DEFAULT_TRAIN_PATH,
+        test_name=DEFAULT_TEST_PATH,
+    )
+
+
+@st.cache_resource(show_spinner=False)
+def load_string_fault_uploaded(
+    cache_hash: str,
+    _train_bytes: bytes | None,
+    _test_bytes: bytes | None,
+    train_name: str,
+    test_name: str,
+) -> StringFaultResult:
+    _ = cache_hash
+    train_src: str | io.BytesIO = (
+        io.BytesIO(_train_bytes) if _train_bytes is not None else DEFAULT_TRAIN_PATH
+    )
+    test_src: str | io.BytesIO = (
+        io.BytesIO(_test_bytes) if _test_bytes is not None else DEFAULT_TEST_PATH
+    )
+    return run_string_fault_detection(
+        train_source=train_src,
+        test_source=test_src,
+        train_name=train_name,
+        test_name=test_name,
+    )
+
+
 def render_hero_image() -> None:
     data_uri = load_hero_image_uri(HERO_IMAGE_PATH)
     if data_uri is None:
@@ -973,8 +1031,10 @@ def render_hero_image() -> None:
     )
 
 
-def render_header(result: PipelineResult | None) -> None:
-    if result is None:
+def render_header(result: PipelineResult | None, pill_override: str | None = None) -> None:
+    if pill_override is not None:
+        pill = pill_override
+    elif result is None:
         pill = "Awaiting valid CSV data"
     else:
         using_default = (
@@ -1017,6 +1077,525 @@ def render_header(result: PipelineResult | None) -> None:
         """,
         unsafe_allow_html=True,
     )
+
+
+def render_string_fault_detection(preloaded_default: StringFaultResult | None = None) -> None:
+    col_up1, col_up2 = st.columns(2)
+    with col_up1:
+        train_upload = st.file_uploader(
+            "Normal (training) data",
+            type=["csv"],
+            key="sfd_train_upload",
+            help=(
+                "Optional. Leave empty to use train.csv from the folder. "
+                "Required columns: timestamp, S1_A–S4_A, S1_V–S4_V, SolRad, T_o. "
+                "If anomaly_class is present, only rows with anomaly_class == 0 are used."
+            ),
+        )
+    with col_up2:
+        test_upload = st.file_uploader(
+            "Test data",
+            type=["csv"],
+            key="sfd_test_upload",
+            help=(
+                "Optional. Leave empty to use test.csv from the folder. "
+                "Required columns: timestamp, S1_A–S4_A, S1_V–S4_V, SolRad, T_o. "
+                "anomaly_class is optional (evaluation metrics are hidden if missing)."
+            ),
+        )
+
+    using_default_train = train_upload is None
+    using_default_test = test_upload is None
+    train_name = DEFAULT_TRAIN_PATH if using_default_train else train_upload.name
+    test_name = DEFAULT_TEST_PATH if using_default_test else test_upload.name
+
+    loading_slot = st.empty()
+    try:
+        if using_default_train and using_default_test:
+            if preloaded_default is not None:
+                result = preloaded_default
+            else:
+                loading_slot.markdown(
+                    '<div class="section-card" style="padding:1.25rem 1.4rem;">'
+                    '<div class="section-title" style="margin-bottom:0.25rem;">Loading String Fault Detection…</div>'
+                    '<p class="meta-line muted">Preparing cached Isolation Forest model for train.csv and test.csv.</p>'
+                    '</div>',
+                    unsafe_allow_html=True,
+                )
+                result = load_string_fault_result()
+                loading_slot.empty()
+        else:
+            tr_bytes = train_upload.getvalue() if not using_default_train else None
+            te_bytes = test_upload.getvalue() if not using_default_test else None
+            h = hashlib.sha256()
+            h.update(tr_bytes if tr_bytes is not None else b"__DEFAULT_TRAIN__")
+            h.update(b"|")
+            h.update(te_bytes if te_bytes is not None else b"__DEFAULT_TEST__")
+            loading_slot.markdown(
+                '<div class="section-card" style="padding:1.25rem 1.4rem;">'
+                '<div class="section-title" style="margin-bottom:0.25rem;">Refitting String Fault Model…</div>'
+                '<p class="meta-line muted">Training Isolation Forest on the selected normal data and scoring the test file.</p>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+            result = load_string_fault_uploaded(
+                cache_hash=h.hexdigest(),
+                _train_bytes=tr_bytes,
+                _test_bytes=te_bytes,
+                train_name=train_name,
+                test_name=test_name,
+            )
+            loading_slot.empty()
+    except ValueError as exc:
+        loading_slot.empty()
+        st.error(f"**Dataset loading error:** {exc}")
+        return
+    except Exception as exc:
+        loading_slot.empty()
+        st.error(f"**Unexpected error running string fault model:** {exc}")
+        return
+
+    s = result.summary
+    train_tag = f"{train_name} (default)" if using_default_train else f"{train_name} (uploaded)"
+    test_tag = f"{test_name} (default)" if using_default_test else f"{test_name} (uploaded)"
+    excl_note = (
+        f" &mdash; filtered to {s['n_train']:,} rows with <code>anomaly_class == 0</code> "
+        f"(excluded {s['n_train_excluded']:,} non-zero row(s))"
+        if s["n_train_excluded"] > 0
+        else f" ({s['n_train']:,} rows)"
+    )
+    label_note = (
+        "with <code>anomaly_class</code> labels (evaluation enabled)"
+        if result.has_labels
+        else "without <code>anomaly_class</code> labels (flagged readings &amp; suspected strings only)"
+    )
+    st.markdown(
+        f"""
+        <div class="note-banner" style="margin-top:0.25rem; margin-bottom:1.15rem;">
+            <b>Data in use:</b><br>
+            &bull; <b>Training:</b> <code>{train_tag}</code>{excl_note}<br>
+            &bull; <b>Test:</b> <code>{test_tag}</code> ({s['n_test']:,} rows), {label_note}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if result.has_labels:
+        st.markdown(
+            f"""
+            <div class="kpi-grid-5">
+                <div class="kpi-card">
+                    <div class="kpi-label">Total Test Readings</div>
+                    <div class="kpi-value" style="font-size:clamp(1.45rem,1.8vw,1.95rem);">{s['n_test']:,}</div>
+                    <div class="kpi-sub">Labeled faults: <b>{s['n_faults']:,}</b></div>
+                </div>
+                <div class="kpi-card accent-bloodstone">
+                    <div class="kpi-label">Flagged Readings</div>
+                    <div class="kpi-value bloodstone" style="font-size:clamp(1.45rem,1.8vw,1.95rem);">{s['n_flagged']:,}</div>
+                    <div class="kpi-sub">False alarm rate: <b>{s['false_alarm_rate']:.3f}</b></div>
+                </div>
+                <div class="kpi-card accent-bloodstone">
+                    <div class="kpi-label">Precision</div>
+                    <div class="kpi-value bloodstone" style="font-size:clamp(1.45rem,1.8vw,1.95rem);">{s['precision']:.2f}</div>
+                    <div class="kpi-sub">Share of flags that are faults</div>
+                </div>
+                <div class="kpi-card accent-bloodstone">
+                    <div class="kpi-label">Recall</div>
+                    <div class="kpi-value bloodstone" style="font-size:clamp(1.45rem,1.8vw,1.95rem);">{s['recall']:.2f}</div>
+                    <div class="kpi-sub">Share of faults detected</div>
+                </div>
+                <div class="kpi-card accent-bloodstone">
+                    <div class="kpi-label">F1 Score</div>
+                    <div class="kpi-value bloodstone" style="font-size:clamp(1.45rem,1.8vw,1.95rem);">{s['f1']:.2f}</div>
+                    <div class="kpi-sub">Balance of precision &amp; recall</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f"""
+            <div class="kpi-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+                <div class="kpi-card">
+                    <div class="kpi-label">Total Test Readings</div>
+                    <div class="kpi-value">{s['n_test']:,}</div>
+                    <div class="kpi-sub">No <code>anomaly_class</code> column provided</div>
+                </div>
+                <div class="kpi-card accent-bloodstone">
+                    <div class="kpi-label">Flagged Readings</div>
+                    <div class="kpi-value bloodstone">{s['n_flagged']:,}</div>
+                    <div class="kpi-sub">Scores below training 1st-percentile threshold (<code>{s['threshold']:.4f}</code>)</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.markdown(
+        """
+        <div class="section-card delay-1" style="padding: 1rem 1.3rem;">
+            <div class="section-title" style="margin-bottom:0.45rem;">How to use</div>
+            <div class="flow-wrap" style="margin:0.25rem 0 0 0;">
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 1</div>
+                    <div class="flow-step-title">Upload or Use Default</div>
+                    <div class="flow-step-sub">Use train.csv and test.csv, or upload your own normal and test CSV files above.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 2</div>
+                    <div class="flow-step-title">Check Summary</div>
+                    <div class="flow-step-sub">Review test readings, flagged count, and metrics (when labels are included).</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 3</div>
+                    <div class="flow-step-title">Pick a Date</div>
+                    <div class="flow-step-sub">Select a test date below to inspect string currents and flagged times.</div>
+                </div>
+                <div class="flow-arrow">&#8594;</div>
+                <div class="flow-step">
+                    <div class="flow-step-num">Step 4</div>
+                    <div class="flow-step-title">Read Suspected String</div>
+                    <div class="flow-step-sub">Check the lowest-score string in the table (not verified by labels).</div>
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        f"""
+        <div class="note-banner" style="margin-bottom:1.15rem;">
+            <b>Training Protocol:</b> Refit on <code>{train_name}</code> ({s['n_train']:,} normal rows)
+            using weather-adjusted residuals and peer differences for <code>S1</code>&ndash;<code>S4</code>
+            (<code>A</code> and <code>V</code>) with <code>IsolationForest(n_estimators=200, random_state=42)</code>
+            and threshold at the 1st percentile of training scores (<code>{s['threshold']:.4f}</code>).
+            The <code>anomaly_class</code> column is <b>never used for training</b>.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Section 1: Detection rate for each anomaly class (only when test file has labels)
+    if result.has_labels and result.class_df is not None and not result.class_df.empty:
+        cdf = result.class_df.copy()
+        cdf["class_label"] = cdf["anomaly_class"].apply(lambda c: f"Class {c}")
+
+        fig_cls = go.Figure(
+            go.Bar(
+                x=cdf["class_label"],
+                y=cdf["detection_pct"],
+                marker=dict(
+                    color=BLOODSTONE,
+                    line=dict(color=CARD_BG, width=0.8),
+                ),
+                text=[f"{v:.1f}%" for v in cdf["detection_pct"]],
+                textposition="outside",
+                textfont=dict(color=TEXT_DARK, size=11, family="Inter, system-ui, sans-serif"),
+                customdata=cdf[["count", "detected"]].to_numpy(),
+                hovertemplate=(
+                    "<b>%{x}</b><br>"
+                    "Detection rate: <b>%{y:.2f}%</b><br>"
+                    "Detected: %{customdata[1]:,} / %{customdata[0]:,}"
+                    "<extra></extra>"
+                ),
+            )
+        )
+        layout_cls = plotly_base_layout(height=360)
+        layout_cls.update(
+            title=dict(
+                text="Detection Rate by Anomaly Class",
+                font=dict(
+                    size=16,
+                    color=BLOODSTONE,
+                    family="Playfair Display, Georgia, serif",
+                ),
+                x=0.01,
+                y=0.96,
+            ),
+            margin=dict(l=58, r=24, t=56, b=48),
+            xaxis=dict(
+                title=dict(text="Anomaly Class", font=dict(color=TEXT_DARK, size=12)),
+                tickfont=dict(color=TEXT_DARK, size=11),
+            ),
+            yaxis=dict(
+                title=dict(text="Detection Rate (%)", font=dict(color=TEXT_DARK, size=12)),
+                tickfont=dict(color=TEXT_DARK, size=11),
+                range=[0, 114],
+                gridcolor=SAGE_GRID,
+                zerolinecolor=SAGE,
+            ),
+            showlegend=False,
+        )
+        fig_cls.update_layout(**layout_cls)
+
+        col_c1, col_c2 = st.columns([1.45, 1.0])
+        with col_c1:
+            st.plotly_chart(fig_cls, width="stretch", config={"displayModeBar": False})
+            st.markdown(
+                '<p class="meta-line muted" style="font-size:0.86rem; margin:-0.45rem 0 1rem 0.25rem;">'
+                'Each bar shows what percentage of labelled fault readings in that anomaly class the model '
+                'successfully flagged.</p>',
+                unsafe_allow_html=True,
+            )
+        with col_c2:
+            st.markdown(
+                "<div class='section-title' style='margin:0.15rem 0 0.5rem 0;'>Per-Class Evaluation Table</div>",
+                unsafe_allow_html=True,
+            )
+            cls_table = pd.DataFrame(
+                {
+                    "Anomaly Class": cdf["anomaly_class"],
+                    "Readings": cdf["count"],
+                    "Detected": cdf["detected"],
+                    "Detection Rate": cdf["detection_pct"].map(lambda v: f"{v:.1f}%"),
+                }
+            )
+            st.dataframe(cls_table, width="stretch", hide_index=True, height=345)
+    elif result.has_labels and result.class_df is not None and result.class_df.empty:
+        st.markdown(
+            """
+            <div class="ok-banner" style="margin-bottom:1rem;">
+                The test file includes <code>anomaly_class</code>, and all rows are labelled normal (0).
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <div class="note-banner" style="margin-bottom:1rem;">
+                <b>Unlabelled Test File:</b> Precision, recall, F1, and per-class detection rates are hidden
+                because <code>anomaly_class</code> is not present in the test file.
+                Flagged readings and suspected strings are shown below.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # Section 2: String currents for a chosen date with flagged times marked
+    date_stats = result.date_stats
+    date_options = date_stats["date"].tolist()
+    flagged_map = dict(zip(date_stats["date"], date_stats["flagged_count"]))
+    default_date_idx = 0
+    for idx, d in enumerate(date_options):
+        if flagged_map[d] > 0:
+            default_date_idx = idx
+            break
+
+    st.markdown("<div style='height:0.35rem;'></div>", unsafe_allow_html=True)
+    col_d1, col_d2 = st.columns([1.0, 1.6])
+    with col_d1:
+        selected_date = st.selectbox(
+            "Select Date",
+            options=date_options,
+            index=default_date_idx,
+            key="string_fault_date_select",
+            format_func=lambda d: (
+                f"{d.strftime('%Y-%m-%d')}  ({flagged_map[d]:,} flagged)"
+                if flagged_map[d] > 0
+                else f"{d.strftime('%Y-%m-%d')}  (0 flagged)"
+            ),
+        )
+
+    day_df = result.test_df[result.test_df["date"] == selected_date].sort_values("timestamp").copy()
+    flagged_day = day_df[day_df["flagged"]].copy()
+
+    n_day = len(day_df)
+    n_day_flagged = int(len(flagged_day))
+    if n_day_flagged > 0:
+        top_sus = flagged_day["suspected_string"].value_counts()
+        top_sus_str = f"{top_sus.index[0]} ({int(top_sus.iloc[0])})"
+    else:
+        top_sus_str = "None"
+
+    with col_d2:
+        if result.has_labels:
+            n_day_faults = int((day_df["anomaly_class"] != 0).sum())
+            stat_items = [
+                ("Readings", f"{n_day:,}", False),
+                ("Flagged Times", f"{n_day_flagged:,}", n_day_flagged > 0),
+                ("Labelled Faults", f"{n_day_faults:,}", n_day_faults > 0),
+                ("Most Flagged String*", top_sus_str, n_day_flagged > 0),
+            ]
+        else:
+            stat_items = [
+                ("Readings", f"{n_day:,}", False),
+                ("Flagged Times", f"{n_day_flagged:,}", n_day_flagged > 0),
+                ("Most Flagged String*", top_sus_str, n_day_flagged > 0),
+            ]
+        cols = st.columns(len(stat_items))
+        for col, (lbl, val, is_acc) in zip(cols, stat_items):
+            cls = "accent-bloodstone" if is_acc else ""
+            vcls = "bloodstone" if is_acc else ""
+            with col:
+                st.markdown(
+                    f"""
+                    <div class="mini-stat {cls}" style="padding:0.65rem 0.6rem;">
+                        <div class="mini-stat-label" style="font-size:0.66rem;">{lbl}</div>
+                        <div class="mini-stat-value {vcls}" style="font-size:1.25rem;">{val}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+    # Plot S1_A..S4_A with flagged times marked at the suspected string's current
+    sage_shades = ["#9FB2AC", "#7D948D", "#B7C6C1", "#5E736D"]
+    fig_ts = go.Figure()
+    for idx, s_id in enumerate(MODEL_STRINGS):
+        fig_ts.add_trace(
+            go.Scatter(
+                x=day_df["timestamp"],
+                y=day_df[f"{s_id}_A"],
+                mode="lines",
+                name=f"{s_id} Current (A)",
+                line=dict(color=sage_shades[idx % len(sage_shades)], width=1.9),
+                hovertemplate=f"<b>{s_id}</b>: %{{y:.2f}} A<extra></extra>",
+            )
+        )
+
+    if not flagged_day.empty:
+        flagged_y = [
+            float(row[f"{row['suspected_string']}_A"])
+            for _, row in flagged_day.iterrows()
+        ]
+        if result.has_labels:
+            customdata = flagged_day[
+                ["suspected_string", "min_score", "anomaly_class"]
+            ].to_numpy()
+            hover_tpl = (
+                "<b>Flagged Reading</b><br>"
+                "Time: %{x|%Y-%m-%d %H:%M:%S}<br>"
+                "Suspected string (not verified): <b>%{customdata[0]}</b><br>"
+                "Current: %{y:.2f} A<br>"
+                "Lowest score: %{customdata[1]:.4f}<br>"
+                "Labelled class: %{customdata[2]}"
+                "<extra></extra>"
+            )
+        else:
+            customdata = flagged_day[["suspected_string", "min_score"]].to_numpy()
+            hover_tpl = (
+                "<b>Flagged Reading</b><br>"
+                "Time: %{x|%Y-%m-%d %H:%M:%S}<br>"
+                "Suspected string (not verified): <b>%{customdata[0]}</b><br>"
+                "Current: %{y:.2f} A<br>"
+                "Lowest score: %{customdata[1]:.4f}"
+                "<extra></extra>"
+            )
+
+        fig_ts.add_trace(
+            go.Scatter(
+                x=flagged_day["timestamp"],
+                y=flagged_y,
+                mode="markers",
+                name="Flagged Time (at suspected string)",
+                marker=dict(
+                    color=BLOODSTONE,
+                    size=7.5,
+                    symbol="circle",
+                    line=dict(color=VANILLA, width=1.0),
+                ),
+                customdata=customdata,
+                hovertemplate=hover_tpl,
+            )
+        )
+
+    layout_ts = plotly_base_layout(height=420)
+    layout_ts.update(
+        title=dict(
+            text=f"String Currents (S1–S4) — {selected_date.strftime('%Y-%m-%d')}",
+            font=dict(
+                size=16,
+                color=BLOODSTONE,
+                family="Playfair Display, Georgia, serif",
+            ),
+            x=0.01,
+            y=0.96,
+        ),
+        margin=dict(l=60, r=24, t=56, b=88),
+        xaxis=dict(
+            title=dict(text="Time", font=dict(color=TEXT_DARK, size=12), standoff=10),
+            tickformat="%H:%M",
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+        ),
+        yaxis=dict(
+            title=dict(text="Current (A)", font=dict(color=TEXT_DARK, size=12)),
+            tickfont=dict(color=TEXT_DARK, size=11),
+            gridcolor=SAGE_GRID,
+            zerolinecolor=SAGE,
+        ),
+        hovermode="x unified",
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.22,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=11, color=TEXT_DARK),
+        ),
+    )
+    fig_ts.update_layout(**layout_ts)
+
+    st.plotly_chart(fig_ts, width="stretch", config={"displayModeBar": False})
+    st.markdown(
+        '<p class="meta-line muted" style="font-size:0.86rem; margin:-0.45rem 0 1rem 0.25rem;">'
+        'The lines show current for strings S1 through S4 on the selected date, and dark red dots mark '
+        'each flagged time on whichever string had the lowest anomaly score.</p>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        """
+        <div class="note-banner" style="margin-bottom:0.9rem;">
+            <b>*Unverified String Selection:</b> For each flagged time, the <b>suspected string</b>
+            is chosen as the string with the lowest Isolation Forest score among <code>S1</code>&ndash;<code>S4</code>.
+            This string choice is <b>not verified</b> because the dataset labels do not name a string.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if flagged_day.empty:
+        st.markdown(
+            f"""
+            <div class="ok-banner">
+                No flagged times were detected on <b>{selected_date.strftime('%Y-%m-%d')}</b>.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f"<div class='section-title' style='margin:0.2rem 0 0.45rem 0;'>"
+            f"Flagged Times &amp; Suspected String — {selected_date.strftime('%Y-%m-%d')}</div>",
+            unsafe_allow_html=True,
+        )
+        tbl_cols: dict[str, Any] = {
+            "Time": flagged_day["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "Suspected String (unverified)": flagged_day["suspected_string"],
+            "Lowest Score": flagged_day["min_score"].round(4),
+            "S1 (A)": flagged_day["S1_A"].round(2),
+            "S2 (A)": flagged_day["S2_A"].round(2),
+            "S3 (A)": flagged_day["S3_A"].round(2),
+            "S4 (A)": flagged_day["S4_A"].round(2),
+        }
+        if result.has_labels:
+            tbl_cols["Anomaly Class"] = flagged_day["anomaly_class"].astype(int)
+        flagged_table = pd.DataFrame(tbl_cols).reset_index(drop=True)
+
+        st.dataframe(flagged_table, width="stretch", hide_index=True)
+
+        st.markdown("<div style='height:0.45rem;'></div>", unsafe_allow_html=True)
+        st.download_button(
+            label="Download Flagged Times (CSV)",
+            data=flagged_table.to_csv(index=False).encode("utf-8"),
+            file_name=f"string_faults_{selected_date.strftime('%Y-%m-%d')}.csv",
+            mime="text/csv",
+        )
 
 
 def render_overview(result: PipelineResult) -> None:
@@ -1966,6 +2545,7 @@ def main() -> None:
             "Navigation",
             options=[
                 "Overview",
+                "String Fault Detection",
                 "Inverter Explorer",
                 "Method Comparison",
                 "String Level Demo",
@@ -2003,6 +2583,61 @@ def main() -> None:
             unsafe_allow_html=True,
         )
 
+    page_slot = st.empty()
+
+    if page == "String Fault Detection":
+        has_custom = (
+            st.session_state.get("sfd_train_upload") is not None
+            or st.session_state.get("sfd_test_upload") is not None
+        )
+        pill = "Data: Custom Upload" if has_custom else "Data: train.csv & test.csv"
+        preloaded_default: StringFaultResult | None = None
+        if not has_custom:
+            # Clear the previous page immediately before the first model fit
+            with page_slot.container():
+                render_header(None, pill_override=pill)
+                st.markdown(
+                    """
+                    <div class="section-card" style="padding:1.4rem 1.6rem;">
+                        <div class="section-title" style="margin-bottom:0.35rem;">Loading String Fault Detection&hellip;</div>
+                        <p class="meta-line muted">
+                            Training the cached Isolation Forest model on <code>train.csv</code> and scoring
+                            <code>test.csv</code>. This runs once and is cached for future clicks.
+                        </p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            try:
+                preloaded_default = load_string_fault_result()
+            except ValueError as exc:
+                with page_slot.container():
+                    render_header(None, pill_override=pill)
+                    st.error(f"**Dataset loading error:** {exc}")
+                return
+            except Exception as exc:
+                with page_slot.container():
+                    render_header(None, pill_override=pill)
+                    st.error(f"**Unexpected error running string fault model:** {exc}")
+                return
+
+        with page_slot.container():
+            render_header(None, pill_override=pill)
+            render_string_fault_detection(preloaded_default=preloaded_default)
+        return
+
+    if page == "String Level Demo":
+        with page_slot.container():
+            render_header(None, pill_override="String Level Demo (SMU)")
+            render_string_demo()
+        return
+
+    if page == "About":
+        with page_slot.container():
+            render_header(None, pill_override="Project Overview & Credits")
+            render_about()
+        return
+
     result: PipelineResult | None = None
     error_message: str | None = None
 
@@ -2025,38 +2660,35 @@ def main() -> None:
     except Exception as exc:
         error_message = f"Unexpected error while processing data: {exc}"
 
-    if page == "Overview":
-        render_hero_image()
+    with page_slot.container():
+        if page == "Overview":
+            render_hero_image()
 
-    render_header(result)
+        render_header(result)
 
-    if error_message is not None or result is None:
-        st.error(
-            f"**Data loading error:** {error_message}\n\n"
-            "Please upload valid generation and weather CSV files in the sidebar, "
-            "or remove the uploaded file(s) to revert to the default Plant 1 dataset."
-        )
-        return
+        if error_message is not None or result is None:
+            st.error(
+                f"**Data loading error:** {error_message}\n\n"
+                "Please upload valid generation and weather CSV files in the sidebar, "
+                "or remove the uploaded file(s) to revert to the default Plant 1 dataset."
+            )
+            return
 
-    if gen_upload is not None and wea_upload is None:
-        st.info(
-            "Using uploaded **generation CSV** paired with default **Plant_1_Weather_Sensor_Data.csv**."
-        )
-    elif wea_upload is not None and gen_upload is None:
-        st.info(
-            "Using default **Plant_1_Generation_Data.csv** paired with uploaded **weather CSV**."
-        )
+        if gen_upload is not None and wea_upload is None:
+            st.info(
+                "Using uploaded **generation CSV** paired with default **Plant_1_Weather_Sensor_Data.csv**."
+            )
+        elif wea_upload is not None and gen_upload is None:
+            st.info(
+                "Using default **Plant_1_Generation_Data.csv** paired with uploaded **weather CSV**."
+            )
 
-    if page == "Overview":
-        render_overview(result)
-    elif page == "Inverter Explorer":
-        render_inverter_explorer(result)
-    elif page == "Method Comparison":
-        render_method_comparison(result)
-    elif page == "String Level Demo":
-        render_string_demo()
-    else:
-        render_about()
+        if page == "Overview":
+            render_overview(result)
+        elif page == "Inverter Explorer":
+            render_inverter_explorer(result)
+        elif page == "Method Comparison":
+            render_method_comparison(result)
 
 
 if __name__ == "__main__":
