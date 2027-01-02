@@ -2548,7 +2548,6 @@ def main() -> None:
                 "String Fault Detection",
                 "Inverter Explorer",
                 "Method Comparison",
-                "String Level Demo",
                 "About",
             ],
             index=0,
